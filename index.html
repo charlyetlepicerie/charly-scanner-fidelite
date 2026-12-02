@@ -1,0 +1,339 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#C94F19">
+  <title>Scanner Charly - Fidélité</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      background: #C94F19;
+      color: #FCE8C8;
+      font-family: Arial, sans-serif;
+      text-align: center;
+    }
+
+    .container {
+      max-width: 500px;
+      margin: auto;
+    }
+
+    h1 { font-size: 28px; }
+
+    .panel {
+      background: #FCE8C8;
+      color: #382015;
+      padding: 18px;
+      border-radius: 16px;
+      margin-top: 20px;
+    }
+
+    button {
+      width: 100%;
+      padding: 17px;
+      margin-top: 12px;
+      border: 0;
+      border-radius: 9px;
+      background: #80291E;
+      color: white;
+      font-size: 17px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .5;
+    }
+
+    video {
+      width: 100%;
+      display: block;
+      border-radius: 12px;
+      background: #382015;
+      margin-top: 15px;
+    }
+
+    #status {
+      background: #FFF8EB;
+      padding: 14px;
+      border-radius: 9px;
+      color: #80291E;
+      font-weight: bold;
+      overflow-wrap: anywhere;
+    }
+
+    #resultat {
+      font-weight: bold;
+      overflow-wrap: anywhere;
+      word-break: break-all;
+    }
+
+    .signature {
+      margin-top: 35px;
+      font-style: italic;
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+
+    <h1>Charly &amp; l'Épicerie</h1>
+    <h2>Scanner de fidélité</h2>
+
+    <section class="panel">
+
+      <button id="demarrer">
+        Démarrer le scanner
+      </button>
+
+      <video id="video" autoplay muted playsinline hidden></video>
+
+      <p id="status">
+        Appuie sur Démarrer le scanner.
+      </p>
+
+      <div id="resultat" hidden></div>
+
+      <button id="copier" hidden>
+        Copier l'identifiant
+      </button>
+
+      <button id="recommencer" hidden>
+        Scanner une autre carte
+      </button>
+
+      <button id="arreter" hidden>
+        Arrêter le scanner
+      </button>
+
+    </section>
+
+    <p class="signature">Merci pour votre confiance !</p>
+
+  </main>
+
+  <canvas id="canvas" hidden></canvas>
+
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", {
+      willReadFrequently: true
+    });
+
+    const status = document.getElementById("status");
+    const resultat = document.getElementById("resultat");
+
+    let stream = null;
+    let actif = false;
+    let animation = null;
+    let detecteur = null;
+    let dernierScan = 0;
+    let identifiantTrouve = "";
+
+    async function demarrerScanner() {
+      try {
+        status.textContent = "Ouverture de la caméra...";
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error(
+            "Caméra indisponible. Ouvre cette page dans un navigateur compatible."
+          );
+        }
+
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+
+        video.srcObject = stream;
+        video.hidden = false;
+
+        await video.play();
+
+        detecteur = null;
+
+        if ("BarcodeDetector" in window) {
+          try {
+            detecteur = new BarcodeDetector({
+              formats: ["qr_code"]
+            });
+          } catch (e) {
+            detecteur = null;
+          }
+        }
+
+        actif = true;
+
+        document.getElementById("demarrer").hidden = true;
+        document.getElementById("arreter").hidden = false;
+
+        status.textContent =
+          "Caméra active. Présente la carte devant le téléphone.";
+
+        boucleLecture();
+
+      } catch (erreur) {
+        arreterScanner();
+
+        status.textContent =
+          "Erreur : " + erreur.name + " — " + erreur.message;
+      }
+    }
+
+    async function boucleLecture() {
+      if (!actif) return;
+
+      if (video.readyState >= 2 && video.videoWidth) {
+
+        let code = null;
+
+        if (detecteur) {
+          const maintenant = performance.now();
+
+          if (maintenant - dernierScan > 250) {
+            dernierScan = maintenant;
+
+            try {
+              const codes = await detecteur.detect(video);
+
+              if (codes.length) {
+                code = codes[0].rawValue;
+              }
+            } catch (e) {
+              // La solution de secours prendra le relais.
+            }
+          }
+        }
+
+        if (!code && typeof jsQR === "function") {
+          const largeur = 800;
+          const ratio = Math.min(
+            1,
+            largeur / video.videoWidth
+          );
+
+          canvas.width = Math.round(video.videoWidth * ratio);
+          canvas.height = Math.round(video.videoHeight * ratio);
+
+          ctx.drawImage(
+            video,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
+
+          const pixels = ctx.getImageData(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
+
+          const lecture = jsQR(
+            pixels.data,
+            pixels.width,
+            pixels.height,
+            { inversionAttempts: "dontInvert" }
+          );
+
+          if (lecture) code = lecture.data;
+        }
+
+        if (code) {
+          afficherResultat(code);
+          return;
+        }
+      }
+
+      animation = requestAnimationFrame(boucleLecture);
+    }
+
+    function afficherResultat(code) {
+      actif = false;
+
+      identifiantTrouve = code.trim();
+
+      arreterFluxCamera();
+
+      video.hidden = true;
+
+      status.textContent = "QR code détecté avec succès !";
+
+      resultat.textContent = identifiantTrouve;
+      resultat.hidden = false;
+
+      document.getElementById("copier").hidden = false;
+      document.getElementById("recommencer").hidden = false;
+      document.getElementById("arreter").hidden = true;
+    }
+
+    function arreterFluxCamera() {
+      if (animation) {
+        cancelAnimationFrame(animation);
+        animation = null;
+      }
+
+      if (stream) {
+        stream.getTracks().forEach(piste => piste.stop());
+        stream = null;
+      }
+
+      video.srcObject = null;
+    }
+
+    function arreterScanner() {
+      actif = false;
+      arreterFluxCamera();
+
+      video.hidden = true;
+
+      document.getElementById("demarrer").hidden = false;
+      document.getElementById("arreter").hidden = true;
+    }
+
+    document.getElementById("demarrer")
+      .addEventListener("click", demarrerScanner);
+
+    document.getElementById("arreter")
+      .addEventListener("click", arreterScanner);
+
+    document.getElementById("recommencer")
+      .addEventListener("click", function() {
+        identifiantTrouve = "";
+        resultat.hidden = true;
+        document.getElementById("copier").hidden = true;
+        document.getElementById("recommencer").hidden = true;
+        status.textContent = "Prêt pour une nouvelle lecture.";
+        demarrerScanner();
+      });
+
+    document.getElementById("copier")
+      .addEventListener("click", async function() {
+        try {
+          await navigator.clipboard.writeText(identifiantTrouve);
+          status.textContent = "Identifiant copié.";
+        } catch (e) {
+          status.textContent = "Copie indisponible dans ce navigateur.";
+        }
+      });
+
+    window.addEventListener("pagehide", arreterScanner);
+  </script>
+</body>
+</html>
