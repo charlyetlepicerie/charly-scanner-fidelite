@@ -50,9 +50,7 @@
       cursor: pointer;
     }
 
-    button:disabled {
-      opacity: .5;
-    }
+    button:disabled { opacity: .5; }
 
     video {
       width: 100%;
@@ -69,12 +67,6 @@
       color: #80291E;
       font-weight: bold;
       overflow-wrap: anywhere;
-    }
-
-    #resultat {
-      font-weight: bold;
-      overflow-wrap: anywhere;
-      word-break: break-all;
     }
 
     .signature {
@@ -102,12 +94,6 @@
         Appuie sur Démarrer le scanner.
       </p>
 
-      <div id="resultat" hidden></div>
-
-      <button id="copier" hidden>
-        Copier l'identifiant
-      </button>
-
       <button id="recommencer" hidden>
         Scanner une autre carte
       </button>
@@ -125,6 +111,9 @@
   <canvas id="canvas" hidden></canvas>
 
   <script>
+    const CAISSE_URL =
+      "https://script.google.com/macros/s/AKfycbwRO6ysX65kHMm2f0-sNkjZPOEey7iLNoQzNNsbbrWXdkmFv7A7ytAMWiesQivOjaqV/exec";
+
     const video = document.getElementById("video");
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d", {
@@ -132,14 +121,13 @@
     });
 
     const status = document.getElementById("status");
-    const resultat = document.getElementById("resultat");
 
     let stream = null;
     let actif = false;
     let animation = null;
     let detecteur = null;
     let dernierScan = 0;
-    let identifiantTrouve = "";
+    let redirectionEnCours = false;
 
     async function demarrerScanner() {
       try {
@@ -147,7 +135,7 @@
 
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error(
-            "Caméra indisponible. Ouvre cette page dans un navigateur compatible."
+            "Caméra indisponible dans ce navigateur."
           );
         }
 
@@ -178,6 +166,7 @@
         }
 
         actif = true;
+        redirectionEnCours = false;
 
         document.getElementById("demarrer").hidden = true;
         document.getElementById("arreter").hidden = false;
@@ -196,7 +185,7 @@
     }
 
     async function boucleLecture() {
-      if (!actif) return;
+      if (!actif || redirectionEnCours) return;
 
       if (video.readyState >= 2 && video.videoWidth) {
 
@@ -215,13 +204,15 @@
                 code = codes[0].rawValue;
               }
             } catch (e) {
-              // La solution de secours prendra le relais.
+              // Passage au lecteur de secours.
             }
           }
         }
 
         if (!code && typeof jsQR === "function") {
+
           const largeur = 800;
+
           const ratio = Math.min(
             1,
             largeur / video.videoWidth
@@ -261,29 +252,58 @@
         }
       }
 
-      animation = requestAnimationFrame(boucleLecture);
+      if (actif) {
+        animation = requestAnimationFrame(boucleLecture);
+      }
     }
 
     function afficherResultat(code) {
-      actif = false;
 
-      identifiantTrouve = code.trim();
+      const identifiant = String(code || "").trim();
+
+      // Vérification du format UUID utilisé pour les clients.
+      const formatUUID =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      if (!formatUUID.test(identifiant)) {
+
+        status.textContent =
+          "Ce QR code ne correspond pas à une carte Charly.";
+
+        actif = false;
+        arreterFluxCamera();
+
+        video.hidden = true;
+
+        document.getElementById("demarrer").hidden = true;
+        document.getElementById("recommencer").hidden = false;
+        document.getElementById("arreter").hidden = true;
+
+        return;
+      }
+
+      redirectionEnCours = true;
+      actif = false;
 
       arreterFluxCamera();
 
       video.hidden = true;
 
-      status.textContent = "QR code détecté avec succès !";
+      status.textContent =
+        "Client identifié par le QR code. Ouverture de sa fiche...";
 
-      resultat.textContent = identifiantTrouve;
-      resultat.hidden = false;
-
-      document.getElementById("copier").hidden = false;
-      document.getElementById("recommencer").hidden = false;
+      document.getElementById("demarrer").hidden = true;
       document.getElementById("arreter").hidden = true;
+
+      const adresse =
+        CAISSE_URL + "?client=" +
+        encodeURIComponent(identifiant);
+
+      window.location.assign(adresse);
     }
 
     function arreterFluxCamera() {
+
       if (animation) {
         cancelAnimationFrame(animation);
         animation = null;
@@ -298,6 +318,7 @@
     }
 
     function arreterScanner() {
+
       actif = false;
       arreterFluxCamera();
 
@@ -315,22 +336,11 @@
 
     document.getElementById("recommencer")
       .addEventListener("click", function() {
-        identifiantTrouve = "";
-        resultat.hidden = true;
-        document.getElementById("copier").hidden = true;
+
         document.getElementById("recommencer").hidden = true;
         status.textContent = "Prêt pour une nouvelle lecture.";
-        demarrerScanner();
-      });
 
-    document.getElementById("copier")
-      .addEventListener("click", async function() {
-        try {
-          await navigator.clipboard.writeText(identifiantTrouve);
-          status.textContent = "Identifiant copié.";
-        } catch (e) {
-          status.textContent = "Copie indisponible dans ce navigateur.";
-        }
+        demarrerScanner();
       });
 
     window.addEventListener("pagehide", arreterScanner);
